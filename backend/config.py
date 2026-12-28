@@ -1,7 +1,8 @@
 """Central configuration for PersonaBot.
 
-Every value can be overridden through environment variables or a
-`backend/.env` file (see `backend/.env.example`).
+Every value can be overridden through environment variables, a
+`backend/.env` file, or secrets in the gitignored `backend/.env.local`
+(see `backend/.env.example`).
 """
 from pathlib import Path
 from typing import List, Optional
@@ -13,8 +14,10 @@ BASE_DIR = Path(__file__).resolve().parent
 
 
 class Settings(BaseSettings):
+    # Local overrides (secrets, optional features) live in backend/.env.local,
+    # which is gitignored and loaded after the tracked .env.
     model_config = SettingsConfigDict(
-        env_file=BASE_DIR / ".env",
+        env_file=(BASE_DIR / ".env", BASE_DIR / ".env.local"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
@@ -82,6 +85,20 @@ class Settings(BaseSettings):
     lastfm_enabled: bool = True
     lastfm_api_key: str = "63b36d947fd8fcb048a6dbd0f7b0dbf6"
     lastfm_shared_secret: str = "6e6b238ca67ead1ff281d5c92f4aa259"
+
+    # ---------------- Read-only group commands ----------------
+    # Messages in an allowlisted group whose FIRST word is "persona" or
+    # "پرسونا" are interpreted by an OpenAI-compatible LLM. The feature is
+    # opt-in and fails closed: an empty chat allowlist disables it.
+    group_commands_enabled: bool = False
+    group_commands_chat_ids: str = ""
+    group_commands_llm_base_url: str = "https://api.fardai.com/openai/v1"
+    group_commands_llm_api_key: str = ""
+    group_commands_llm_model: str = "deepseek/deepseek-v4.1-flash-1214"
+    group_commands_llm_timeout: float = 10.0
+    group_commands_user_cooldown_sec: float = 5.0
+    group_commands_max_input_chars: int = 500
+    group_commands_max_concurrent: int = 3
 
     @field_validator("persona_chat_id", mode="before")
     @classmethod
