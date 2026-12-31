@@ -326,7 +326,7 @@ async def handle_group_command(
     lang = trigger.reply_language if trigger is not None else (
         "fa" if detects_persian(text) else "en"
     )
-    max_chars = max(20, int(settings.group_commands_max_input_chars or 500))
+    max_chars = max(20, int(settings.group_commands_max_input_chars or 2048))
     if len(text) > max_chars:
         await _send_reply(message, render.render_too_long(lang, max_chars))
         return

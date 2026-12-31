@@ -1,0 +1,202 @@
+"""Read-only chart rankings and weighted-rating calculations."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlalchemy import func, select
+
+from assistant_tools.common import ToolError, error_result, success_result, validate_limit
+from database import SessionLocal
+from models import Song, Vote
+
+DEFAULT_PRIOR_VOTES = 10
+
+
+def _parse_bound(value: Any, name: str, *, end: bool = False) -> Optional[datetime]:
+    if value is None or value == "":
+        return None
+    text = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ToolError(f"'{name}' must be an ISO-8601 date/time") from exc
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    if len(text) == 10 and end:
+        # A date-only end bound includes the whole day.
+        parsed += timedelta(days=1)
+    return parsed
+
+
+def _date_window(
+    year: Any,
+    start_date: Any,
+    end_date: Any,
+) -> Tuple[Optional[datetime], Optional[datetime]]:
+    start = _parse_bound(start_date, "start_date")
+    end = _parse_bound(end_date, "end_date", end=True)
+    if year is not None and year != "":
+        if isinstance(year, bool):
+            raise ToolError("'year' must be a four-digit year")
+        try:
+            year_int = int(year)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'year' must be a four-digit year") from exc
+        if year_int < 1900 or year_int > 2200:
+            raise ToolError("'year' must be a four-digit year")
+        year_start = datetime(year_int, 1, 1)
+        year_end = datetime(year_int + 1, 1, 1)
+        start = max(start, year_start) if start is not None else year_start
+        end = min(end, year_end) if end is not None else year_end
+    if start is not None and end is not None and start >= end:
+        raise ToolError("'start_date' must be before 'end_date'")
+    return start, end
+
+
+def _aggregate_songs(
+    session,
+    *,
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+) -> List[Dict[str, Any]]:
+    stmt = (
+        select(
+            Song.id,
+            Song.title,
+            Song.artist,
+            Song.created_at,
+            func.count(Vote.id).label("votes"),
+            func.avg(Vote.value).label("average_rating"),
+        )
+        .outerjoin(Vote, Vote.song_id == Song.id)
+        .group_by(Song.id)
+    )
+    if start is not None:
+        stmt = stmt.where(Song.created_at >= start)
+    if end is not None:
+        stmt = stmt.where(Song.created_at < end)
+    return [
+        {
+            "id": int(row.id),
+            "title": row.title,
+            "artist": row.artist,
+            "created_at": row.created_at,
+            "votes": int(row.votes or 0),
+            "average_rating": float(row.average_rating) if row.average_rating is not None else None,
+        }
+        for row in session.execute(stmt).all()
+    ]
+
+
+def rank_songs_weighted(
+    *,
+    year: Any = None,
+    start_date: Any = None,
+    end_date: Any = None,
+    min_votes: Any = 1,
+    limit: Any = 20,
+    prior_votes: Any = DEFAULT_PRIOR_VOTES,
+) -> Dict[str, Any]:
+    """Rank songs with the requested Bayesian-style weighted rating formula.
+
+    score = (v/(v+m))*average_rating + (m/(v+m))*global_average_rating
+
+    ``global_average_rating`` is the mean of the average ratings of all rated
+    songs in the database (unvoted songs are excluded). Date/year filters apply
+    to when songs were added, while the global average always covers the whole
+    chart. Ties are broken by more votes first.
+    """
+    try:
+        start, end = _date_window(year, start_date, end_date)
+        try:
+            min_votes_int = int(min_votes if min_votes is not None else 1)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'min_votes' must be a non-negative integer") from exc
+        if isinstance(min_votes, bool) or min_votes_int < 0:
+            raise ToolError("'min_votes' must be a non-negative integer")
+        try:
+            prior = float(prior_votes if prior_votes is not None else DEFAULT_PRIOR_VOTES)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'prior_votes' must be a positive number") from exc
+        if prior <= 0:
+            raise ToolError("'prior_votes' must be a positive number")
+        result_limit = validate_limit(limit, default=20)
+
+        session = SessionLocal()
+        try:
+            all_songs = _aggregate_songs(session)
+            rated = [
+                row for row in all_songs
+                if row["votes"] > 0 and row["average_rating"] is not None
+            ]
+            if not rated:
+                return success_result(
+                    results=[],
+                    count=0,
+                    total_rated_songs=0,
+                    global_average_rating=None,
+                    formula="(votes/(votes+prior_votes))*average_rating + (prior_votes/(votes+prior_votes))*global_average_rating",
+                    prior_votes=prior,
+                    filters={"year": year, "start_date": start_date, "end_date": end_date, "min_votes": min_votes_int},
+                )
+            global_average = sum(row["average_rating"] for row in rated) / len(rated)
+
+            if start is not None or end is not None:
+                candidates = _aggregate_songs(session, start=start, end=end)
+            else:
+                candidates = all_songs
+        finally:
+            session.close()
+
+        ranked: List[Dict[str, Any]] = []
+        for row in candidates:
+            votes = row["votes"]
+            avg = row["average_rating"]
+            if votes <= 0 or avg is None or votes < min_votes_int:
+                continue
+            denominator = votes + prior
+            score = (votes / denominator) * avg + (prior / denominator) * global_average
+            ranked.append(
+                {
+                    "id": row["id"],
+                    "title": row["title"],
+                    "artist": row["artist"],
+                    "votes": votes,
+                    "average_rating": round(avg, 4),
+                    "score": round(score, 6),
+                    "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+                }
+            )
+        ranked.sort(
+            key=lambda item: (
+                -item["score"],
+                -item["votes"],
+                -item["average_rating"],
+                item["id"],
+            )
+        )
+        for index, item in enumerate(ranked, start=1):
+            item["rank"] = index
+        return success_result(
+            results=ranked[:result_limit],
+            count=min(len(ranked), result_limit),
+            matched_count=len(ranked),
+            total_rated_songs=len(rated),
+            global_average_rating=round(global_average, 6),
+            formula="(votes/(votes+prior_votes))*average_rating + (prior_votes/(votes+prior_votes))*global_average_rating",
+            prior_votes=prior,
+            filters={
+                "year": int(year) if year not in (None, "") else None,
+                "start_date": start.isoformat() if start else None,
+                "end_date": end.isoformat() if end else None,
+                "min_votes": min_votes_int,
+            },
+        )
+    except ToolError as exc:
+        return error_result(exc.message, **exc.extra)
+    except Exception:
+        return error_result("Could not rank songs")
+
+
+__all__ = ["rank_songs_weighted"]

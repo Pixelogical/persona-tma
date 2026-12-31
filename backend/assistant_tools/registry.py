@@ -14,6 +14,7 @@ from assistant_tools.history import (
     get_message_context,
     search_chat_history,
 )
+from assistant_tools.ranking import rank_songs_weighted
 from assistant_tools.reminders import (
     cancel_reminder,
     create_reminder,
@@ -49,6 +50,16 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "include_recent_messages=true, optional lookback_hours. Returns chronological deduplicated "
         "messages with original message ids, incomplete_context and missing_message_ids when a "
         "parent is not archived. Uses Persona's local archive only (never Bot API history)."
+    ),
+    "rank_songs_weighted": (
+        "Rank songs with a weighted rating formula that balances average score with vote count. "
+        "Use this for 'best songs of the year', 'top rated with at least N votes', 'Bayesian score' "
+        "or any request using votes, average rating and a global chart average. Computes "
+        "score=(votes/(votes+prior_votes))*average_rating+(prior_votes/(votes+prior_votes))*global_average_rating, "
+        "where global_average_rating is the mean of average ratings of all rated songs. Unvoted songs "
+        "are excluded; sort is score desc then votes desc. Params: optional year/start_date/end_date "
+        "(filters when songs were added), min_votes=1, prior_votes=10, limit=20 (max 100). Returns "
+        "ranked rows with title, artist, votes, average_rating, score and the global average used."
     ),
     "get_all_pinned_messages": (
         "Use this for ANY question about pinned messages in the Telegram group/chat "
@@ -163,6 +174,18 @@ _PARAM_SCHEMAS: Dict[str, Dict[str, Any]] = {
             },
         },
         "required": ["chat_id", "message_id"],
+    },
+    "rank_songs_weighted": {
+        "type": "object",
+        "properties": {
+            "year": {"type": "integer", "description": "Optional calendar year filter on when songs were added."},
+            "start_date": {"type": "string", "description": "Optional ISO-8601 start bound on song created_at."},
+            "end_date": {"type": "string", "description": "Optional ISO-8601 end bound on song created_at."},
+            "min_votes": {"type": "integer", "default": 1, "description": "Minimum votes required; unvoted songs are always excluded."},
+            "prior_votes": {"type": "number", "default": 10, "description": "Smoothing weight from the formula; normally 10."},
+            "limit": {"type": "integer", "default": 20, "description": "Rows to return, max 100."},
+        },
+        "required": [],
     },
     "get_all_pinned_messages": {"type": "object", "properties": {}, "required": []},
     "pin_group_message": {
@@ -369,6 +392,8 @@ async def execute_assistant_tool(
             return get_message_context(**args)
         if name == "get_discussion_context":
             return get_discussion_context(**args)
+        if name == "rank_songs_weighted":
+            return rank_songs_weighted(**args)
         if name == "get_all_pinned_messages":
             return get_all_pinned_messages(**args)
         if name == "pin_group_message":
@@ -408,6 +433,7 @@ _SYNC_DISPATCH = {
     "search_chat_history",
     "get_message_context",
     "get_discussion_context",
+    "rank_songs_weighted",
     "get_all_pinned_messages",
     "get_member_context",
     "create_reminder",

@@ -116,7 +116,7 @@ async def handle_topic_edit(
         return
 
     lang = intent.language
-    max_chars = max(20, int(settings.group_commands_max_input_chars or 500))
+    max_chars = max(20, int(settings.group_commands_max_input_chars or 2048))
     if len(intent.instruction) > max_chars:
         await _reply(message, render.render_too_long(lang, max_chars))
         return

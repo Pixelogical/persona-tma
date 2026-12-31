@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+import pytest
+
+from assistant_tools import ranking
+from assistant_tools.ranking import rank_songs_weighted
+from assistant_tools.registry import execute_assistant_tool_sync, tool_names
+from models import Song, User, Vote
+
+
+def _song(db, uid, title, created_at, sender_id):
+    song = Song(
+        file_id=f"file-{uid}",
+        file_unique_id=f"unique-{uid}",
+        chat_id=-1001,
+        message_id=uid,
+        title=title,
+        artist="Artist",
+        duration=100,
+        norm_key=f"{title}|artist",
+        sender_id=sender_id,
+        created_at=created_at,
+    )
+    db.add(song)
+    db.flush()
+    return song
+
+
+def _votes(db, song, values):
+    for index, value in enumerate(values):
+        user = User(id=song.id * 100 + index + 1, first_name="V", points=0)
+        db.add(user)
+        db.flush()
+        db.add(Vote(song_id=song.id, user_id=user.id, value=value))
+
+
+@pytest.fixture
+def ranked_db(db, monkeypatch):
+    monkeypatch.setattr(ranking, "SessionLocal", lambda: db)
+    old = datetime(2025, 6, 1)
+    new = datetime(2026, 6, 1)
+    sender = User(id=900000, first_name="S", points=0)
+    db.add(sender)
+    db.flush()
+    a = _song(db, 1, "A", new, sender.id)
+    b = _song(db, 2, "B", new, sender.id)
+    c = _song(db, 3, "C", new, sender.id)
+    d = _song(db, 4, "D", old, sender.id)
+    unvoted = _song(db, 5, "E", new, sender.id)
+    _votes(db, a, [5, 5, 5])
+    _votes(db, b, [5])
+    _votes(db, c, [3] * 10)
+    _votes(db, d, [1, 1])
+    db.commit()
+    return db
+
+
+def test_weighted_ranking_formula_year_filter_and_unvoted_exclusion(ranked_db):
+    result = rank_songs_weighted(year=2026, limit=10)
+    assert result["success"] is True
+    # Mean of all rated songs' averages: (5 + 5 + 3 + 1) / 4.
+    assert result["global_average_rating"] == pytest.approx(3.5)
+    assert result["total_rated_songs"] == 4
+    rows = result["results"]
+    assert [row["title"] for row in rows] == ["A", "B", "C"]
+    assert [row["rank"] for row in rows] == [1, 2, 3]
+    assert rows[0]["votes"] == 3 and rows[0]["average_rating"] == 5.0
+    assert rows[0]["score"] == pytest.approx((3 / 13) * 5 + (10 / 13) * 3.5, abs=1e-5)
+    assert rows[1]["score"] == pytest.approx((1 / 11) * 5 + (10 / 11) * 3.5, abs=1e-5)
+    assert rows[2]["score"] == pytest.approx((10 / 20) * 3 + (10 / 20) * 3.5, abs=1e-5)
+    assert all(row["title"] != "E" for row in rows)
+
+
+def test_weighted_ranking_min_votes_limit_and_tie_sort(ranked_db):
+    filtered = rank_songs_weighted(year=2026, min_votes=2, limit=1)
+    assert filtered["success"] is True
+    assert [row["title"] for row in filtered["results"]] == ["A"]
+    assert filtered["matched_count"] == 2
+
+
+def test_weighted_ranking_validation_and_tool_registration(ranked_db):
+    bad = rank_songs_weighted(year="not-a-year")
+    assert bad["success"] is False
+    assert "year" in bad["error"]
+    assert "rank_songs_weighted" in tool_names()
+    dispatched = execute_assistant_tool_sync(
+        "rank_songs_weighted", {"year": 2026, "limit": 3}
+    )
+    assert dispatched["success"] is True
+    assert dispatched["results"][0]["title"] == "A"

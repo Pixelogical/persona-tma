@@ -126,7 +126,7 @@ class Settings(BaseSettings):
     group_commands_llm_model: str = "deepseek/deepseek-v4.1-flash-1214"
     group_commands_llm_timeout: float = 10.0
     group_commands_user_cooldown_sec: float = 5.0
-    group_commands_max_input_chars: int = 500
+    group_commands_max_input_chars: int = 2048
     group_commands_max_concurrent: int = 3
 
     # Optional extra authorization list for direct assistant tools. When set,
