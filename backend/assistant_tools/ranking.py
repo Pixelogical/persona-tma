@@ -289,7 +289,8 @@ def rank_members_by_song_taste(
     year: Any = None,
     start_date: Any = None,
     end_date: Any = None,
-    min_votes: Any = 3,
+    minimum_votes: Any = 10,
+    min_votes: Any = None,
     limit: Any = 5,
     top_songs: Any = 3,
     prior_votes: Any = DEFAULT_PRIOR_VOTES,
@@ -307,12 +308,13 @@ def rank_members_by_song_taste(
     """
     try:
         start, end = _date_window(year, start_date, end_date)
+        raw_min_votes = minimum_votes if min_votes is None else min_votes
         try:
-            min_votes_int = int(min_votes if min_votes is not None else 3)
+            min_votes_int = int(raw_min_votes if raw_min_votes is not None else 10)
         except (TypeError, ValueError, OverflowError) as exc:
-            raise ToolError("'min_votes' must be a non-negative integer") from exc
-        if isinstance(min_votes, bool) or min_votes_int < 0:
-            raise ToolError("'min_votes' must be a non-negative integer")
+            raise ToolError("'minimum_votes' must be a non-negative integer") from exc
+        if isinstance(raw_min_votes, bool) or min_votes_int < 0:
+            raise ToolError("'minimum_votes' must be a non-negative integer")
         try:
             prior = float(prior_votes if prior_votes is not None else DEFAULT_PRIOR_VOTES)
         except (TypeError, ValueError, OverflowError) as exc:
@@ -348,7 +350,7 @@ def rank_members_by_song_taste(
         grouped: Dict[int, Dict[str, Any]] = {}
         for song in member_songs:
             user_id = song.get("sender_id")
-            if user_id is None or song["votes"] <= 0 or song["average_rating"] is None:
+            if user_id is None:
                 continue
             entry = grouped.setdefault(
                 int(user_id),
@@ -359,20 +361,26 @@ def rank_members_by_song_taste(
                     "votes": 0,
                     "song_average_sum": 0.0,
                     "songs_count": 0,
+                    "rated_songs_count": 0,
                 },
             )
+            # Rule: return the total number of songs shared, but use only
+            # rated songs when calculating the user's average and votes.
+            entry["songs_count"] += 1
+            if song["votes"] <= 0 or song["average_rating"] is None:
+                continue
             entry["votes"] += int(song["votes"])
             entry["song_average_sum"] += float(song["average_rating"])
-            entry["songs_count"] += 1
+            entry["rated_songs_count"] += 1
 
         ranked: List[Dict[str, Any]] = []
         for entry in grouped.values():
             votes = int(entry["votes"])
-            songs_count = int(entry["songs_count"])
-            if songs_count <= 0 or votes < min_votes_int:
+            rated_songs_count = int(entry["rated_songs_count"])
+            if rated_songs_count <= 0 or votes < min_votes_int:
                 continue
-            # Equal weight per song: mean of that member's per-song averages.
-            avg = entry["song_average_sum"] / songs_count
+            # Equal weight per rated song: mean of per-song average ratings.
+            avg = entry["song_average_sum"] / rated_songs_count
             denominator = votes + prior
             score = (votes / denominator) * avg + (prior / denominator) * global_average
             username = entry["username"]
@@ -386,18 +394,20 @@ def rank_members_by_song_taste(
                     "votes": votes,
                     "average_rating": round(avg, 4),
                     "score": round(score, 6),
-                    "songs_count": songs_count,
+                    "songs_count": int(entry["songs_count"]),
+                    "rated_songs_count": rated_songs_count,
+                    "_sort_score": score,
                 }
             )
         ranked.sort(
             key=lambda item: (
-                -item["score"],
+                -item["_sort_score"],
                 -item["votes"],
-                -item["average_rating"],
                 item["user_id"],
             )
         )
         for index, item in enumerate(ranked, start=1):
+            item.pop("_sort_score", None)
             item["rank"] = index
 
         results = ranked[:result_limit]
@@ -428,7 +438,7 @@ def rank_members_by_song_taste(
                 "year": int(year) if year not in (None, "") else None,
                 "start_date": start.isoformat() if start else None,
                 "end_date": end.isoformat() if end else None,
-                "min_votes": min_votes_int,
+                "minimum_votes": min_votes_int,
             },
         )
     except ToolError as exc:

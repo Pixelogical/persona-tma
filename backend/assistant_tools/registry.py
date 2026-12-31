@@ -61,7 +61,9 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "row includes user_id, name, username, mention_handle (@username when set), mention_url "
         "(tg://user?id=... for a real Telegram mention), votes, average_rating, score, songs_count "
         "and top_songs (with clickable song links). Params: optional year/start_date/end_date, "
-        "min_votes=3, limit=5, top_songs=3. Do not manually aggregate with filter_database."
+        "minimum_votes=10, limit=5, top_songs=3. Unrated songs are excluded from calculations; "
+        "songs_count is the total songs shared and rated_songs_count is the count used. Sort is "
+        "score desc then total votes desc. Do not manually aggregate with filter_database."
     ),
     "rank_songs_weighted": (
         "Rank songs with a weighted rating formula that balances average score with vote count. "
@@ -195,7 +197,7 @@ _PARAM_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "year": {"type": "integer", "description": "Optional calendar year filter on when songs were added."},
             "start_date": {"type": "string", "description": "Optional ISO-8601 start bound on song created_at."},
             "end_date": {"type": "string", "description": "Optional ISO-8601 end bound on song created_at."},
-            "min_votes": {"type": "integer", "default": 3, "description": "Minimum votes across the member's songs."},
+            "minimum_votes": {"type": "integer", "default": 10, "description": "Minimum total votes across the member's rated songs."},
             "limit": {"type": "integer", "default": 5, "description": "Members to return, max 100."},
             "top_songs": {"type": "integer", "default": 3, "description": "Best songs to include per member (0-10)."},
             "prior_votes": {"type": "number", "default": 10, "description": "Smoothing weight; normally 10."},
@@ -337,7 +339,9 @@ _ALLOWED_ARGS: Dict[str, set] = {
 }
 
 # Extra accepted aliases for naturally phrased arguments.
-_ALIASES: Dict[str, Dict[str, str]] = {}
+_ALIASES: Dict[str, Dict[str, str]] = {
+    "rank_members_by_song_taste": {"min_votes": "minimum_votes"},
+}
 
 
 async def _call_sync_tool(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
