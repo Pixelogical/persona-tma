@@ -59,7 +59,8 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "where global_average_rating is the mean of average ratings of all rated songs. Unvoted songs "
         "are excluded; sort is score desc then votes desc. Params: optional year/start_date/end_date "
         "(filters when songs were added), min_votes=1, prior_votes=10, limit=20 (max 100). Returns "
-        "ranked rows with title, artist, votes, average_rating, score and the global average used."
+        "ranked rows with title, artist, votes, average_rating, score, clickable Telegram link, "
+        "sender_name and the global average used."
     ),
     "get_all_pinned_messages": (
         "Use this for ANY question about pinned messages in the Telegram group/chat "

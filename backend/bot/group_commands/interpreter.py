@@ -56,7 +56,7 @@ STRICT TOOL SELECTION GUIDE (follow this before choosing a tool):
 - General web questions, current events, prices/exchange rates/news ("قیمت دلار امروز", "search the web", "latest news") -> web_search (then fetch_webpage if needed). If it returns a rate-limit/unavailable error, tell the user the actionable error instead of giving a generic failure.
 - Opinion/current-discussion questions ("what do you think?", "نظرت چیه؟") -> get_discussion_context first, then answer from the archived discussion.
 - Songs, charts, ratings, votes, Persona users/playlists -> get_database_schema then filter_database.
-- Best/top songs ranked with a weighted score or formula (including "best songs of the year") -> call rank_songs_weighted directly with year/min_votes/limit. Do NOT page through votes with filter_database. Format each row as requested (artist/title - score) using the returned score.
+- Best/top songs ranked with a weighted score or formula (including "best songs of the year") -> call rank_songs_weighted directly with year/min_votes/limit. Do NOT page through votes with filter_database. Format each row as requested using the returned score, link and sender_name. If clickable songs are requested, write `[Artist — Title](link) - score` followed by the sender name on the next line. Use the exact returned order and limit.
 - Members of this group -> get_member_context. Summaries -> summarize_conversation. Reminders -> create_reminder/get_reminders/cancel_reminder. Webpages -> fetch_webpage. Python -> execute_python.
 
 Rules:
@@ -68,7 +68,7 @@ Rules:
 - For pin_group_message or other consequential actions, only act on an explicit request; if the target is ambiguous ask first.
 - Answer in the same language as the user (English or Persian), concisely, using only facts from tool results.
 - Do not expose credentials or internal tool errors that include secrets.
-- Do not output markdown tables or unsupported HTML; plain text is best.
+- Do not output Markdown tables or raw HTML. You may use Markdown links `[label](https://...)` and `**bold**`; they are safely rendered as Telegram HTML. For clickable items, use hidden-target links with the label only and use URLs returned by tools — never invent or expose a URL as visible text unless the user asks. Do not use any other Markdown syntax.
 """
 
 

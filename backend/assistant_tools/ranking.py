@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from assistant_tools.common import ToolError, error_result, success_result, validate_limit
 from database import SessionLocal
-from models import Song, Vote
+from models import Song, User, Vote
 
 DEFAULT_PRIOR_VOTES = 10
 
@@ -54,6 +54,30 @@ def _date_window(
     return start, end
 
 
+def _sender_name(first_name: Any, last_name: Any, username: Any) -> Optional[str]:
+    full = " ".join(part.strip() for part in (first_name, last_name) if isinstance(part, str) and part.strip())
+    if full:
+        return full
+    if username:
+        return str(username)
+    return None
+
+
+def _song_link(chat_username: Any, chat_id: Any, message_id: Any) -> Optional[str]:
+    if message_id is None:
+        return None
+    username = str(chat_username or "").strip().lstrip("@")
+    if username:
+        return f"https://t.me/{username}/{int(message_id)}"
+    try:
+        raw = str(abs(int(chat_id)))
+    except (TypeError, ValueError):
+        return None
+    # Bot API supergroup ids look like -100XXXXXXXXXX; t.me/c/ links omit 100.
+    internal = raw[3:] if raw.startswith("100") and len(raw) >= 11 else raw
+    return f"https://t.me/c/{internal}/{int(message_id)}"
+
+
 def _aggregate_songs(
     session,
     *,
@@ -65,12 +89,20 @@ def _aggregate_songs(
             Song.id,
             Song.title,
             Song.artist,
+            Song.chat_id,
+            Song.chat_username,
+            Song.message_id,
             Song.created_at,
+            Song.sender_id,
+            User.first_name.label("sender_first_name"),
+            User.last_name.label("sender_last_name"),
+            User.username.label("sender_username"),
             func.count(Vote.id).label("votes"),
             func.avg(Vote.value).label("average_rating"),
         )
+        .outerjoin(User, Song.sender_id == User.id)
         .outerjoin(Vote, Vote.song_id == Song.id)
-        .group_by(Song.id)
+        .group_by(Song.id, User.id)
     )
     if start is not None:
         stmt = stmt.where(Song.created_at >= start)
@@ -84,6 +116,13 @@ def _aggregate_songs(
             "created_at": row.created_at,
             "votes": int(row.votes or 0),
             "average_rating": float(row.average_rating) if row.average_rating is not None else None,
+            "link": _song_link(row.chat_username, row.chat_id, row.message_id),
+            "sender_name": _sender_name(
+                row.sender_first_name, row.sender_last_name, row.sender_username
+            ),
+            "sender_username": row.sender_username,
+            "chat_id": row.chat_id,
+            "message_id": row.message_id,
         }
         for row in session.execute(stmt).all()
     ]
@@ -162,6 +201,11 @@ def rank_songs_weighted(
                     "id": row["id"],
                     "title": row["title"],
                     "artist": row["artist"],
+                    "link": row["link"],
+                    "sender_name": row["sender_name"],
+                    "sender_username": row["sender_username"],
+                    "chat_id": row["chat_id"],
+                    "message_id": row["message_id"],
                     "votes": votes,
                     "average_rating": round(avg, 4),
                     "score": round(score, 6),

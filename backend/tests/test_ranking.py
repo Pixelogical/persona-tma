@@ -7,6 +7,7 @@ import pytest
 from assistant_tools import ranking
 from assistant_tools.ranking import rank_songs_weighted
 from assistant_tools.registry import execute_assistant_tool_sync, tool_names
+from bot.group_commands.render import render_markdown
 from models import Song, User, Vote
 
 
@@ -67,6 +68,8 @@ def test_weighted_ranking_formula_year_filter_and_unvoted_exclusion(ranked_db):
     assert [row["title"] for row in rows] == ["A", "B", "C"]
     assert [row["rank"] for row in rows] == [1, 2, 3]
     assert rows[0]["votes"] == 3 and rows[0]["average_rating"] == 5.0
+    assert rows[0]["link"] == "https://t.me/c/1001/1"
+    assert rows[0]["sender_name"] == "S"
     assert rows[0]["score"] == pytest.approx((3 / 13) * 5 + (10 / 13) * 3.5, abs=1e-5)
     assert rows[1]["score"] == pytest.approx((1 / 11) * 5 + (10 / 11) * 3.5, abs=1e-5)
     assert rows[2]["score"] == pytest.approx((10 / 20) * 3 + (10 / 20) * 3.5, abs=1e-5)
@@ -90,3 +93,14 @@ def test_weighted_ranking_validation_and_tool_registration(ranked_db):
     )
     assert dispatched["success"] is True
     assert dispatched["results"][0]["title"] == "A"
+
+
+def test_markdown_renderer_supports_hidden_links_and_escapes_html():
+    rendered = render_markdown(
+        "[Artist — Song](https://t.me/c/123/45?a=1&b=2) - **4.56**\nPixel <x>"
+    )
+    assert rendered == (
+        '<a href="https://t.me/c/123/45?a=1&amp;b=2">Artist — Song</a>'
+        " - <b>4.56</b>\nPixel &lt;x&gt;"
+    )
+    assert "<a href" not in render_markdown("[x](javascript:alert(1))")

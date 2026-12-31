@@ -1,6 +1,34 @@
 """Static localized messages for the general database assistant trigger."""
 from __future__ import annotations
 
+import html
+import re
+
+_MD_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)")
+_MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
+
+
+def render_markdown(text: str) -> str:
+    """Render a tiny, safe Markdown subset to Telegram HTML.
+
+    Supports hidden-target links ``[label](https://...)`` and ``**bold**``.
+    Every other character is HTML-escaped; raw HTML from the model is never
+    trusted. Link labels and URLs are escaped before being placed in the tag.
+    """
+    value = str(text or "")
+    out = []
+    pos = 0
+    for match in _MD_LINK_RE.finditer(value):
+        segment = html.escape(value[pos : match.start()], quote=False)
+        out.append(_MD_BOLD_RE.sub(r"<b>\1</b>", segment))
+        label = html.escape(match.group(1), quote=False)
+        url = html.escape(match.group(2), quote=True)
+        out.append(f'<a href="{url}">{label}</a>')
+        pos = match.end()
+    tail = html.escape(value[pos:], quote=False)
+    out.append(_MD_BOLD_RE.sub(r"<b>\1</b>", tail))
+    return "".join(out)
+
 _DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 

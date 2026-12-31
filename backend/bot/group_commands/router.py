@@ -482,5 +482,5 @@ async def handle_group_command(
         sender.id,
         message.message_id,
     )
-    # Model output is untrusted text; escape it because replies use HTML mode.
-    await _send_reply(message, html.escape(answer))
+    # Model output is untrusted; render only safe Markdown links/bold to HTML.
+    await _send_reply(message, render.render_markdown(answer))
