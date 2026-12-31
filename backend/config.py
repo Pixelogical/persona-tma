@@ -24,6 +24,9 @@ class Settings(BaseSettings):
 
     # ---------------- Telegram ----------------
     bot_token: str = "8816880964:AAGLxPGLM-3K-CJ0TqRZ5EIcPW-4jd3C54A"
+    # Bot @username without the leading @. Used to recognize Telegram mentions
+    # as Persona invocations (also filled in automatically from getMe at boot).
+    bot_username: str = ""
     api_id: int = 0
     api_hash: str = ""
 
@@ -52,7 +55,7 @@ class Settings(BaseSettings):
     cors_origins: str = "*"
 
     secret_key: str = "change-me-please"
-    allow_dev_login: bool = True
+    allow_dev_login: bool = False
     disable_polling: bool = False
 
     # ---------------- Playback ----------------
@@ -67,6 +70,20 @@ class Settings(BaseSettings):
     summary_top_count: int = 5
     # comma-separated usernames allowed to run /summary (private reply only)
     summary_admin_usernames: str = "pixelhs"
+
+    # ---------------- Daily topic generation ----------------
+    topic_generation_enabled: bool = False
+    topic_generation_time: str = "08:00"
+    topic_generation_timezone: str = "Asia/Tehran"
+    # Group where daily topics are published; falls back to PERSONA_CHAT_ID.
+    topic_generation_chat_id: Optional[int] = None
+    # Optional inline template override (or path to a template file).
+    topic_generation_prompt: str = ""
+    topic_generation_prompt_file: str = "prompts/topic_generation.txt"
+    topic_generation_max_history: int = 200
+    topic_generation_default_count: int = 1
+    topic_generation_llm_timeout: float = 60.0
+    topic_generation_poll_interval_sec: float = 30.0
 
     # ---------------- Login nudge ----------------
     # DM sent ONLY to these recipients (resolved from the users table by
@@ -86,10 +103,16 @@ class Settings(BaseSettings):
     lastfm_api_key: str = "63b36d947fd8fcb048a6dbd0f7b0dbf6"
     lastfm_shared_secret: str = "6e6b238ca67ead1ff281d5c92f4aa259"
 
-    # ---------------- Read-only group commands ----------------
+    # ---------------- Global assistant system prompt ----------------
+    # UTF-8 file with Persona's global guardrails. Applied as the leading
+    # system-level instructions to every LLM call made for Telegram users.
+    system_prompt_file: str = "prompts/system.txt"
+
+    # ---------------- General database/group assistant ----------------
     # Messages in an allowlisted group whose FIRST word is "persona" or
-    # "پرسونا" are interpreted by an OpenAI-compatible LLM. The feature is
-    # opt-in and fails closed: an empty chat allowlist disables it.
+    # "پرسونا" are handled by an OpenAI-compatible LLM that can call database,
+    # chat-history, pin, reminder, research and sandbox tools. The feature is
+    # opt-in and fails closed: an empty chat allowlist disables the trigger.
     group_commands_enabled: bool = False
     group_commands_chat_ids: str = ""
     group_commands_llm_base_url: str = "https://api.fardai.com/openai/v1"
@@ -100,12 +123,48 @@ class Settings(BaseSettings):
     group_commands_max_input_chars: int = 500
     group_commands_max_concurrent: int = 3
 
-    @field_validator("persona_chat_id", mode="before")
+    # Optional extra authorization list for direct assistant tools. When set,
+    # operations on chats not in this comma-separated list are rejected.
+    assistant_allowed_chat_ids: str = ""
+    default_timezone: str = "Asia/Tehran"
+
+    # ---------------- Reminders ----------------
+    reminders_enabled: bool = True
+    reminder_poll_interval_sec: float = 5.0
+
+    # ---------------- Conversation summarization ----------------
+    summarize_chunk_size: int = 40
+    summarize_max_messages: int = 200
+
+    # ---------------- External MCP servers ----------------
+    external_mcp_timeout_sec: float = 60.0
+    # DuckDuckGo MCP server (nickclyde/duckduckgo-mcp-server).
+    # Installed/run with its documented stdio command: uvx duckduckgo-mcp-server
+    duckduckgo_mcp_command: str = "uvx duckduckgo-mcp-server"
+    duckduckgo_safe_search: str = "MODERATE"
+    duckduckgo_region: str = ""
+
+    # ---------------- E2B sandboxed code execution ----------------
+    e2b_api_key: str = ""
+    e2b_default_timeout: int = 15
+    e2b_max_timeout: int = 30
+    e2b_max_output_chars: int = 20000
+    e2b_cpu_count: int = 1
+    e2b_memory_mb: int = 512
+
+    @field_validator("persona_chat_id", "topic_generation_chat_id", mode="before")
     @classmethod
     def _blank_chat_id_is_none(cls, v):
-        # a blank PERSONA_CHAT_ID= in .env must mean "disabled", not a crash
+        # a blank id in .env must mean "disabled/fallback", not a crash
         if isinstance(v, str) and not v.strip():
             return None
+        return v
+
+    @field_validator("topic_generation_time", mode="before")
+    @classmethod
+    def _blank_topic_time_is_default(cls, v):
+        if isinstance(v, str) and not v.strip():
+            return "08:00"
         return v
 
     @field_validator("search_type", mode="before")

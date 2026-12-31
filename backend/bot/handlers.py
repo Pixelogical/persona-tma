@@ -327,25 +327,18 @@ def _replied_song(db, chat_id: int, target: Message) -> Optional[Song]:
     )
 
 
-@router.message(F.chat.type != "private", F.reply_to_message, F.text)
-async def reply_to_song(message: Message) -> None:
-    """Every text reply to a charted song lands here: a bare number rates
-    the song, English hashtags (#pop) add genre tags to it."""
-    if message.from_user is None or message.from_user.is_bot:
-        return
-    if not _chat_matches(message):
-        return
-    number = parse_rating_number(message.text)
-    if number is None:
-        await _apply_hashtag_tags(message)
-        return
+async def _apply_topic_rating(message: Message, value: int) -> bool:
+    """Persist a user's 1..5 rating when replying to a bot-published topic."""
+    from assistant_tools.topics import get_topic_by_message, set_topic_rating
 
-    value = min(5, max(1, number))
     db = SessionLocal()
     try:
-        song = _replied_song(db, message.chat.id, message.reply_to_message)
-        if song is None:
-            return  # replied to something that is not on the chart — stay silent
+        target = message.reply_to_message
+        if target is None:
+            return False
+        topic = get_topic_by_message(message.chat.id, target.message_id, db=db)
+        if topic is None:
+            return False
         rater = get_or_create_user(
             db,
             user_id=message.from_user.id,
@@ -353,31 +346,88 @@ async def reply_to_song(message: Message) -> None:
             last_name=message.from_user.last_name,
             username=message.from_user.username,
         )
-        vote = (
-            db.query(Vote)
-            .filter(Vote.song_id == song.id, Vote.user_id == rater.id)
-            .first()
-        )
-        if vote:
-            vote.value = value  # updating a rating earns no extra point
-        else:
-            db.add(Vote(song_id=song.id, user_id=rater.id, value=value))
-            rater.points = (rater.points or 0) + 1
-        db.commit()
+        result = set_topic_rating(topic["id"], rater.id, value, db=db)
         log.info(
-            "user %s rated song #%s (%s★) via number reply %s",
-            rater.id, song.id, value, message.text,
+            "user %s rated topic #%s (%s★) via number reply %s",
+            rater.id,
+            topic["id"],
+            result["value"],
+            message.text,
         )
     except Exception:  # pragma: no cover
-        log.exception("number-rating failed for message %s", message.message_id)
-        return
+        log.exception("topic rating failed for message %s", message.message_id)
+        return False
     finally:
         db.close()
 
     try:
-        await message.react([ReactionTypeEmoji(emoji="🔥")])
+        await message.react([ReactionTypeEmoji(emoji="⭐")])
     except Exception as exc:  # reactions may be disabled in some groups
         log.info("reaction failed in chat %s: %s", message.chat.id, exc)
+    return True
+
+
+@router.message(F.chat.type != "private", F.reply_to_message, F.text)
+async def reply_to_song(message: Message) -> None:
+    """Every text reply to a charted song or bot topic lands here: a bare
+    number rates the song/topic, English hashtags (#pop) tag a song."""
+    from assistant_tools.topics import parse_topic_rating_number
+
+    if message.from_user is None or message.from_user.is_bot:
+        return
+    if not _chat_matches(message):
+        return
+    number = parse_rating_number(message.text)
+    topic_value = parse_topic_rating_number(message.text)
+    if number is None and topic_value is None:
+        await _apply_hashtag_tags(message)
+        return
+
+    if number is not None:
+        value = min(5, max(1, number))
+        db = SessionLocal()
+        song_rated = False
+        try:
+            song = _replied_song(db, message.chat.id, message.reply_to_message)
+            if song is not None:
+                rater = get_or_create_user(
+                    db,
+                    user_id=message.from_user.id,
+                    first_name=message.from_user.first_name or "",
+                    last_name=message.from_user.last_name,
+                    username=message.from_user.username,
+                )
+                vote = (
+                    db.query(Vote)
+                    .filter(Vote.song_id == song.id, Vote.user_id == rater.id)
+                    .first()
+                )
+                if vote:
+                    vote.value = value  # updating a rating earns no extra point
+                else:
+                    db.add(Vote(song_id=song.id, user_id=rater.id, value=value))
+                    rater.points = (rater.points or 0) + 1
+                db.commit()
+                song_rated = True
+                log.info(
+                    "user %s rated song #%s (%s★) via number reply %s",
+                    rater.id, song.id, value, message.text,
+                )
+        except Exception:  # pragma: no cover
+            log.exception("number-rating failed for message %s", message.message_id)
+            return
+        finally:
+            db.close()
+
+        if song_rated:
+            try:
+                await message.react([ReactionTypeEmoji(emoji="🔥")])
+            except Exception as exc:  # reactions may be disabled in some groups
+                log.info("reaction failed in chat %s: %s", message.chat.id, exc)
+            return
+
+    if topic_value is not None:
+        await _apply_topic_rating(message, topic_value)
 
 
 def _chat_id_candidates(cid: int) -> list:

@@ -69,6 +69,26 @@ Required in `backend/.env`:
 * `USE_PROXY=true` + `PROXY_URL=http://user:pass@host:port` (or `socks5://…`) to
   reach Telegram through an HTTP/SOCKS proxy
 * optional `PERSONA_CHAT_ID=-100…` to only ingest songs from the Persona group
+* optional group assistant: `GROUP_COMMANDS_ENABLED=true`,
+  `GROUP_COMMANDS_CHAT_IDS=<group ids>`, `GROUP_COMMANDS_LLM_API_KEY=…`
+  (and `BOT_USERNAME` without `@` for Telegram mention recognition). Messages
+  whose first word is `persona`/`پرسونا` invoke the assistant; `Persona?` or
+  `Persona, what is your opinion?` / `پرسونا، نظرت چیه؟` run the contextual
+  opinion flow over Persona's archived messages (`get_discussion_context`).
+* web research uses the DuckDuckGo MCP server
+  (`uvx duckduckgo-mcp-server`, included via `uv` in `requirements.txt`).
+  Configure `DUCKDUCKGO_MCP_COMMAND`, `DDG_SAFE_SEARCH` and `DDG_REGION` in
+  `backend/.env` as needed. Webpage fetching uses its `fetch_content` tool
+  (SSRF-protected, main-content extraction).
+* optional daily topic generation: `TOPIC_GENERATION_ENABLED=true`,
+  `TOPIC_GENERATION_TIME=08:00`, `TOPIC_GENERATION_TIMEZONE=Asia/Tehran`,
+  `TOPIC_GENERATION_CHAT_ID=<group id>` (or `PERSONA_CHAT_ID`), and
+  `TOPIC_GENERATION_MAX_HISTORY=200`. The prompt template lives in
+  `backend/prompts/topic_generation.txt` and supports `{{NUMBER}}`,
+  `{{REQUESTED_TOPIC}}`, `{{PREVIOUS_TOPICS}}` and
+  `{{ADDITIONAL_INSTRUCTIONS}}`. Group members can also request topics with
+  `پرسونا یه موضوع بده` / `موضوعو عوض کن` / `پرسونا یه موضوع در مورد mbti بده`
+  or `Persona, give us a topic about psychology`.
 * `ALLOW_DEV_LOGIN=false` — users are signed in **permanently with their
   Telegram account only** (no login screen, no sign-out, no switching).
   Flip it to `true` temporarily if you must test in a plain browser

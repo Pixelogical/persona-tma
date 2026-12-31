@@ -3,11 +3,14 @@ from datetime import datetime
 from typing import List, Optional
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -243,3 +246,186 @@ class ProfileComment(Base):
 
     profile_user: Mapped["User"] = relationship(foreign_keys=[profile_user_id])
     author: Mapped["User"] = relationship(foreign_keys=[author_id])
+
+
+class ChatMessage(Base):
+    """Archived Telegram message stored by Persona's own database.
+
+    Telegram Bot API cannot fetch arbitrary historical chat messages, so this
+    table is the durable source for chat-history search/context/summaries.
+    """
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        UniqueConstraint("chat_id", "message_id", name="uq_chat_message"),
+        Index("ix_chat_messages_chat_time", "chat_id", "timestamp"),
+        Index("ix_chat_messages_chat_message", "chat_id", "message_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    message_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    sender_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    sender_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    sender_display_name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    normalized_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    message_type: Mapped[str] = mapped_column(String(32), default="text", nullable=False)
+    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    reply_to_message_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    is_edited: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    edited_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    is_forwarded: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    forward_from_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    forward_from_name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class PinnedMessage(Base):
+    """A message pin event observed by Persona via Telegram Bot API updates."""
+
+    __tablename__ = "pinned_messages"
+    __table_args__ = (
+        UniqueConstraint("chat_id", "message_id", name="uq_pinned_message"),
+        Index("ix_pinned_messages_chat_status", "chat_id", "is_pinned"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    message_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    archived_message_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("chat_messages.id"), nullable=True, index=True
+    )
+    sender_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    sender_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    sender_display_name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pinned_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    pinned_by_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    pinned_by_name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    unpinned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class Reminder(Base):
+    """Persistent reminder delivered by the in-process scheduler."""
+
+    __tablename__ = "reminders"
+    __table_args__ = (
+        Index("ix_reminders_status_time", "status", "remind_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    chat_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    remind_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)  # naive UTC
+    timezone: Mapped[str] = mapped_column(String(64), default="Asia/Tehran", nullable=False)
+    recurrence: Mapped[str] = mapped_column(String(16), default="once", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False, index=True)
+    created_by_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    cancelled_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_delivery_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    delivery_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+
+class Topic(Base):
+    """Generated discussion topic (scheduled or user-requested) and its state.
+
+    Rows are preserved for history and anti-repetition. State lifecycle:
+    pending -> generating -> generated -> publishing -> published -> pinning
+    -> pinned, with generation_failed / publish_failed / pin_failed states
+    for recovery and retry.
+    """
+
+    __tablename__ = "topics"
+    __table_args__ = (
+        UniqueConstraint(
+            "source", "scheduled_date", name="uq_topic_source_scheduled_date"
+        ),
+        Index("ix_topics_chat_status", "chat_id", "status"),
+        Index("ix_topics_created", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    title: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    category: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), default="scheduled", nullable=False)
+    requested_by_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    requested_subject: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    request_instructions: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    change_requested: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    chat_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    telegram_message_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, nullable=False
+    )
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    pinned_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), default="pending", nullable=False, index=True
+    )
+    # Local calendar date (YYYY-MM-DD) for the single scheduled daily topic.
+    scheduled_date: Mapped[Optional[str]] = mapped_column(
+        String(10), nullable=True, index=True
+    )
+    generation_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    publish_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    pin_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    generation_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    publish_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    pin_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+    ratings: Mapped[List["TopicRating"]] = relationship(
+        back_populates="topic", cascade="all, delete-orphan"
+    )
+
+    @property
+    def rating(self) -> float:
+        if not self.ratings:
+            return 3.0
+        return round(sum(r.value for r in self.ratings) / len(self.ratings), 2)
+
+    @property
+    def rating_count(self) -> int:
+        return len(self.ratings)
+
+
+class TopicRating(Base):
+    """Per-user 1..5 rating of a bot-published topic."""
+
+    __tablename__ = "topic_ratings"
+    __table_args__ = (
+        UniqueConstraint("topic_id", "user_id", name="uq_topic_rating_topic_user"),
+        Index("ix_topic_ratings_topic", "topic_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    value: Mapped[int] = mapped_column(Integer)  # 1..5 rounded
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+    topic: Mapped["Topic"] = relationship(back_populates="ratings")

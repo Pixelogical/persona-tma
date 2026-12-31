@@ -11,6 +11,20 @@ frontend/dist/
 # local data & secrets
 *.db
 *.sqlite3
+*.db-wal
+*.db-shm
+*.db.new-wal
+*.db.new-shm
+*.db_*-wal
+*.db_*-shm
+data-dev/
+.env.local
+.env_prod
+backend/.env.local
+backend/.env_prod
+
+# local tooling / IDE
+.serena/
 
 # misc
 .DS_Store

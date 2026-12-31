@@ -54,13 +54,25 @@ async def setup_bot() -> None:
     main_loop = asyncio.get_running_loop()
 
     _bot = build_bot()
+
+    # Observe every Telegram update to archive messages and pin events without
+    # consuming the update, so existing handlers continue to work unchanged.
+    try:
+        from bot.message_archive import MessageArchiveMiddleware
+
+        dp.update.outer_middleware(MessageArchiveMiddleware())
+    except Exception as exc:  # pragma: no cover
+        log.warning("message archive middleware registration failed: %s", exc)
+
     # Group commands must be matched before the legacy handlers so a triggered
     # reply to a song is treated as a command, not as a rating/hashtag message.
     dp.include_router(group_commands_router)
     dp.include_router(router)
     log_startup_status()
     try:
-        await _bot.get_me()  # cache bot identity (username is used for deep links)
+        me = await _bot.get_me()  # cache bot identity (username is used for deep links)
+        if me is not None and getattr(me, "username", None) and not settings.bot_username:
+            settings.bot_username = me.username
         await _bot.set_my_commands(
             [
                 BotCommand(command="start", description="Start PersonaBot"),

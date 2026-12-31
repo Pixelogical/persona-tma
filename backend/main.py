@@ -51,9 +51,20 @@ async def lifespan(_: FastAPI):
     if settings.bot_token and not settings.disable_polling:
         await setup_bot()
         poll_task = asyncio.create_task(
-            dp.start_polling(bot_module.bot, allowed_updates=["message"])
+            dp.start_polling(
+                bot_module.bot, allowed_updates=["message", "edited_message"]
+            )
         )
         log.info("Bot polling started")
+        # Best-effort initial synchronization of the currently pinned message
+        # through the official getChat method (Bot API has no historical list).
+        try:
+            from assistant_tools.history import sync_current_pinned
+
+            if settings.persona_chat_id:
+                asyncio.create_task(sync_current_pinned(settings.persona_chat_id))
+        except Exception as exc:
+            log.debug("startup pinned-message sync skipped: %s", exc)
     else:
         log.warning(
             "Bot polling is disabled (set BOT_TOKEN / DISABLE_POLLING in .env)"
@@ -73,8 +84,32 @@ async def lifespan(_: FastAPI):
         summary_task = asyncio.create_task(run_summary_scheduler())
         log.info("daily digest scheduler started (00:00 Tehran)")
 
+    # persistent reminder delivery loop (in-process, no external cron)
+    reminder_task = None
+    if getattr(settings, "reminders_enabled", True):
+        from assistant_tools.reminders import run_reminder_scheduler
+
+        reminder_task = asyncio.create_task(run_reminder_scheduler())
+        log.info("reminder scheduler started")
+
+    # daily topic generation/publication + pin retry loop
+    topic_task = None
+    if getattr(settings, "topic_generation_enabled", False):
+        from bot.topic_scheduler import run_topic_scheduler
+
+        topic_task = asyncio.create_task(run_topic_scheduler())
+        log.info(
+            "topic scheduler started (%s %s)",
+            settings.topic_generation_time,
+            settings.topic_generation_timezone,
+        )
+
     yield
 
+    if topic_task:
+        topic_task.cancel()
+    if reminder_task:
+        reminder_task.cancel()
     if summary_task:
         summary_task.cancel()
     if enrich_task:

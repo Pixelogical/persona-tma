@@ -8,12 +8,19 @@ services:
     # BOT_TOKEN, proxy settings, last.fm key, … all come from backend/.env
     # (the file itself is never baked into the image)
     env_file: ./backend/.env
+    init: true
     volumes:
       # sqlite db + uploaded avatars survive rebuilds
       - ./backend/data:/app/data
     ports:
       - "8080:8080"
     restart: unless-stopped
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
       interval: 30s
@@ -29,8 +36,14 @@ services:
       # point your reverse proxy / tunnel here, as before
       - "3000:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/api/health"]
       interval: 30s

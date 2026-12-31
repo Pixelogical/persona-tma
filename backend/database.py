@@ -147,6 +147,44 @@ def _backfill_song_norm_keys() -> None:
         db.close()
 
 
+def _ensure_chat_messages_fts() -> None:
+    """Create the optional SQLite FTS5 index used by chat-history search.
+
+    FTS5 is available in modern SQLite builds.  When it is unavailable the
+    search layer falls back to normalized LIKE matching; we never fail app
+    startup because of an optional full-text index.
+    """
+    with engine.begin() as conn:
+        try:
+            conn.exec_driver_sql(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS chat_messages_fts "
+                "USING fts5(normalized_text, tokenize='unicode61')"
+            )
+        except Exception:
+            return
+        try:
+            source_count = int(
+                conn.exec_driver_sql(
+                    "SELECT count(*) FROM chat_messages "
+                    "WHERE normalized_text IS NOT NULL AND normalized_text != ''"
+                ).scalar()
+                or 0
+            )
+            fts_count = int(
+                conn.exec_driver_sql("SELECT count(*) FROM chat_messages_fts").scalar()
+                or 0
+            )
+            if source_count != fts_count:
+                conn.exec_driver_sql("DELETE FROM chat_messages_fts")
+                conn.exec_driver_sql(
+                    "INSERT INTO chat_messages_fts(rowid, normalized_text) "
+                    "SELECT id, normalized_text FROM chat_messages "
+                    "WHERE normalized_text IS NOT NULL AND normalized_text != ''"
+                )
+        except Exception:
+            pass
+
+
 def init_db() -> None:
     from models import Base as _  # noqa: F401  (register models)
 
@@ -154,3 +192,4 @@ def init_db() -> None:
     _drop_legacy_unique()
     _add_missing_columns()
     _backfill_song_norm_keys()
+    _ensure_chat_messages_fts()

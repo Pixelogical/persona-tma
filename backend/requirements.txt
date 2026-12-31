@@ -10,3 +10,7 @@ pillow>=10.2
 requests>=2.31
 tzdata>=2024.1
 beautifulsoup4>=4.12
+mcp>=1.0.0
+e2b-code-interpreter>=1.0.0
+uv>=0.5
+duckduckgo-mcp-server>=0.8.0
