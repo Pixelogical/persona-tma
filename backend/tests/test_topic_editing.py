@@ -634,4 +634,4 @@ def test_router_replies_success_and_passes_instruction(monkeypatch):
     asyncio.run(handle_topic_edit(message, event_update=SimpleNamespace(update_id=12345)))
     assert bot.sent == []
     assert len(bot.reactions) == 1
-    assert bot.reactions[0][0].emoji == "🙏"
+    assert bot.reactions[0][0].emoji == "👍"

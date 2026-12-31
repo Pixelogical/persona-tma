@@ -64,8 +64,10 @@ class TopicEditFilter(BaseFilter):
 
 
 async def _react_thanks(message: Message) -> None:
+    # React to the member's edit-order reply (not the bot's edited topic) so
+    # Telegram notifies that member that the edit succeeded.
     try:
-        await message.react([ReactionTypeEmoji(emoji="🙏")])
+        await message.react([ReactionTypeEmoji(emoji="👍")])
     except Exception as exc:
         log.info(
             "topic edit reaction failed in chat %s (msg %s): %s",
