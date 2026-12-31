@@ -319,26 +319,52 @@ def _format_list_number(number: int, original: str) -> str:
 
 
 def _renumber_lists(text: str) -> str:
+    """Renumber each numbered list as one sequence.
+
+    Questions are commonly written as separate paragraphs with blank lines
+    between them. Blank lines must not split the list, otherwise every item
+    starts at 1. A non-blank, non-list paragraph does end the current list.
+    """
     lines = text.split("\n")
     result: List[str] = []
-    run: List[re.Match[str]] = []
+    run: List[Tuple[str, str, Optional[re.Match[str]]]] = []
+    pending_blanks: List[str] = []
 
     def flush() -> None:
         nonlocal run
-        for index, match in enumerate(run, start=1):
+        number = 1
+        for kind, line, match in run:
+            if kind == "blank" or match is None:
+                result.append(line)
+                continue
             indent, original_number, delimiter, spacing, body = match.groups()
-            number = _format_list_number(index, original_number)
-            result.append(f"{indent}{number}{delimiter}{spacing}{body}")
+            formatted = _format_list_number(number, original_number)
+            result.append(f"{indent}{formatted}{delimiter}{spacing}{body}")
+            number += 1
         run = []
 
     for line in lines:
         match = _LIST_LINE_RE.match(line)
         if match:
-            run.append(match)
+            if run:
+                run.extend(("blank", blank, None) for blank in pending_blanks)
+            else:
+                result.extend(pending_blanks)
+            pending_blanks = []
+            run.append(("item", line, match))
+        elif not line.strip():
+            if run:
+                pending_blanks.append(line)
+            else:
+                result.append(line)
         else:
-            flush()
+            if run:
+                flush()
+                result.extend(pending_blanks)
+                pending_blanks = []
             result.append(line)
     flush()
+    result.extend(pending_blanks)
     return "\n".join(result)
 
 

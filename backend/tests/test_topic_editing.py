@@ -138,6 +138,33 @@ def test_delete_question_renumbers_following_questions():
     assert new_content == "1. First question?\n2. Third question?"
 
 
+def test_renumber_lists_across_blank_lines_and_persian_digits():
+    content = (
+        "یه دست گرمی.\n\n"
+        "۱. سوال اول\n\n"
+        "۱. سوال دوم\n\n"
+        "۱. سوال سوم"
+    )
+    _, new_content = apply_edit_changes(
+        "Title",
+        content,
+        [
+            {
+                "scope": "content",
+                "action": "replace_block",
+                "block_id": "b3",
+                "new_text": "۱. سوال دوم اصلاح‌شده",
+            }
+        ],
+    )
+    assert new_content == (
+        "یه دست گرمی.\n\n"
+        "۱. سوال اول\n\n"
+        "۲. سوال دوم اصلاح‌شده\n\n"
+        "۳. سوال سوم"
+    )
+
+
 def test_replace_span_and_title_full_replacement():
     title, content = apply_edit_changes(
         "Old title",
