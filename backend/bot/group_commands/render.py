@@ -4,16 +4,19 @@ from __future__ import annotations
 import html
 import re
 
-_MD_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)\)")
+_MD_LINK_RE = re.compile(
+    r"\[([^\]\n]+)\]\(((?:https?://|tg://user\?id=\d+)[^\s)]*)\)"
+)
 _MD_BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 
 
 def render_markdown(text: str) -> str:
     """Render a tiny, safe Markdown subset to Telegram HTML.
 
-    Supports hidden-target links ``[label](https://...)`` and ``**bold**``.
-    Every other character is HTML-escaped; raw HTML from the model is never
-    trusted. Link labels and URLs are escaped before being placed in the tag.
+    Supports hidden-target links ``[label](https://...)``, Telegram user
+    mentions ``[name](tg://user?id=123)`` and ``**bold**``. Every other
+    character is HTML-escaped; raw HTML from the model is never trusted.
+    Link labels and URLs are escaped before being placed in the tag.
     """
     value = str(text or "")
     out = []

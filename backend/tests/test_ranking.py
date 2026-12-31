@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 from assistant_tools import ranking
-from assistant_tools.ranking import rank_songs_weighted
+from assistant_tools.ranking import rank_members_by_song_taste, rank_songs_weighted
 from assistant_tools.registry import execute_assistant_tool_sync, tool_names
 from bot.group_commands.render import render_markdown
 from models import Song, User, Vote
@@ -95,6 +95,20 @@ def test_weighted_ranking_validation_and_tool_registration(ranked_db):
     assert dispatched["results"][0]["title"] == "A"
 
 
+def test_member_taste_ranking_returns_mention_and_top_song_links(ranked_db):
+    result = rank_members_by_song_taste(
+        year=2026, min_votes=3, limit=3, top_songs=2
+    )
+    assert result["success"] is True
+    top = result["results"][0]
+    assert top["user_id"] == 900000
+    assert top["name"] == "S"
+    assert top["mention_url"] == "tg://user?id=900000"
+    assert top["votes"] == 14
+    assert [song["title"] for song in top["top_songs"]] == ["A", "B"]
+    assert top["top_songs"][0]["link"] == "https://t.me/c/1001/1"
+
+
 def test_markdown_renderer_supports_hidden_links_and_escapes_html():
     rendered = render_markdown(
         "[Artist — Song](https://t.me/c/123/45?a=1&b=2) - **4.56**\nPixel <x>"
@@ -104,3 +118,5 @@ def test_markdown_renderer_supports_hidden_links_and_escapes_html():
         " - <b>4.56</b>\nPixel &lt;x&gt;"
     )
     assert "<a href" not in render_markdown("[x](javascript:alert(1))")
+    mention = render_markdown("[Pixel](tg://user?id=69242560)")
+    assert mention == '<a href="tg://user?id=69242560">Pixel</a>'

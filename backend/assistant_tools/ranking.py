@@ -63,6 +63,14 @@ def _sender_name(first_name: Any, last_name: Any, username: Any) -> Optional[str
     return None
 
 
+def _mention_url(user_id: Any) -> Optional[str]:
+    try:
+        value = int(user_id)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return f"tg://user?id={value}" if value > 0 else None
+
+
 def _song_link(chat_username: Any, chat_id: Any, message_id: Any) -> Optional[str]:
     if message_id is None:
         return None
@@ -83,6 +91,8 @@ def _aggregate_songs(
     *,
     start: Optional[datetime] = None,
     end: Optional[datetime] = None,
+    sender_id: Optional[int] = None,
+    sender_username: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     stmt = (
         select(
@@ -108,6 +118,10 @@ def _aggregate_songs(
         stmt = stmt.where(Song.created_at >= start)
     if end is not None:
         stmt = stmt.where(Song.created_at < end)
+    if sender_id is not None:
+        stmt = stmt.where(Song.sender_id == sender_id)
+    if sender_username:
+        stmt = stmt.where(func.lower(User.username) == sender_username.lower())
     return [
         {
             "id": int(row.id),
@@ -136,6 +150,8 @@ def rank_songs_weighted(
     min_votes: Any = 1,
     limit: Any = 20,
     prior_votes: Any = DEFAULT_PRIOR_VOTES,
+    sender_id: Any = None,
+    sender_username: Any = None,
 ) -> Dict[str, Any]:
     """Rank songs with the requested Bayesian-style weighted rating formula.
 
@@ -161,6 +177,17 @@ def rank_songs_weighted(
         if prior <= 0:
             raise ToolError("'prior_votes' must be a positive number")
         result_limit = validate_limit(limit, default=20)
+        sender_id_int: Optional[int] = None
+        if sender_id is not None and sender_id != "":
+            if isinstance(sender_id, bool):
+                raise ToolError("'sender_id' must be a positive integer")
+            try:
+                sender_id_int = int(sender_id)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ToolError("'sender_id' must be a positive integer") from exc
+            if sender_id_int <= 0:
+                raise ToolError("'sender_id' must be a positive integer")
+        username_filter = str(sender_username or "").strip().lstrip("@") or None
 
         session = SessionLocal()
         try:
@@ -181,8 +208,19 @@ def rank_songs_weighted(
                 )
             global_average = sum(row["average_rating"] for row in rated) / len(rated)
 
-            if start is not None or end is not None:
-                candidates = _aggregate_songs(session, start=start, end=end)
+            if (
+                start is not None
+                or end is not None
+                or sender_id_int is not None
+                or username_filter
+            ):
+                candidates = _aggregate_songs(
+                    session,
+                    start=start,
+                    end=end,
+                    sender_id=sender_id_int,
+                    sender_username=username_filter,
+                )
             else:
                 candidates = all_songs
         finally:
@@ -235,6 +273,8 @@ def rank_songs_weighted(
                 "start_date": start.isoformat() if start else None,
                 "end_date": end.isoformat() if end else None,
                 "min_votes": min_votes_int,
+                "sender_id": sender_id_int,
+                "sender_username": username_filter,
             },
         )
     except ToolError as exc:
@@ -243,4 +283,147 @@ def rank_songs_weighted(
         return error_result("Could not rank songs")
 
 
-__all__ = ["rank_songs_weighted"]
+def rank_members_by_song_taste(
+    *,
+    year: Any = None,
+    start_date: Any = None,
+    end_date: Any = None,
+    min_votes: Any = 3,
+    limit: Any = 5,
+    top_songs: Any = 3,
+    prior_votes: Any = DEFAULT_PRIOR_VOTES,
+) -> Dict[str, Any]:
+    """Rank members by how well the songs they shared were rated.
+
+    Each member's average rating across votes on songs they shared in the
+    selected period is smoothed with the same Bayesian formula used for songs:
+    score=(votes/(votes+prior))*avg+(prior/(votes+prior))*global_avg.
+    Global average is the mean of average ratings of all rated songs.
+    Returns a Telegram mention URL and each member's best songs with links.
+    """
+    try:
+        start, end = _date_window(year, start_date, end_date)
+        try:
+            min_votes_int = int(min_votes if min_votes is not None else 3)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'min_votes' must be a non-negative integer") from exc
+        if isinstance(min_votes, bool) or min_votes_int < 0:
+            raise ToolError("'min_votes' must be a non-negative integer")
+        try:
+            prior = float(prior_votes if prior_votes is not None else DEFAULT_PRIOR_VOTES)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'prior_votes' must be a positive number") from exc
+        if prior <= 0:
+            raise ToolError("'prior_votes' must be a positive number")
+        result_limit = validate_limit(limit, default=5)
+        try:
+            top_limit = int(top_songs if top_songs is not None else 3)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'top_songs' must be between 0 and 10") from exc
+        if isinstance(top_songs, bool) or top_limit < 0 or top_limit > 10:
+            raise ToolError("'top_songs' must be between 0 and 10")
+
+        session = SessionLocal()
+        try:
+            all_songs = _aggregate_songs(session)
+            rated = [
+                row for row in all_songs
+                if row["votes"] > 0 and row["average_rating"] is not None
+            ]
+            if not rated:
+                return success_result(results=[], count=0, matched_count=0, global_average_rating=None)
+            global_average = sum(row["average_rating"] for row in rated) / len(rated)
+
+            stmt = (
+                select(
+                    User.id,
+                    User.first_name,
+                    User.last_name,
+                    User.username,
+                    func.count(Vote.id).label("votes"),
+                    func.avg(Vote.value).label("average_rating"),
+                    func.count(func.distinct(Song.id)).label("songs_count"),
+                )
+                .join(Song, Song.sender_id == User.id)
+                .join(Vote, Vote.song_id == Song.id)
+                .group_by(User.id)
+            )
+            if start is not None:
+                stmt = stmt.where(Song.created_at >= start)
+            if end is not None:
+                stmt = stmt.where(Song.created_at < end)
+            member_rows = session.execute(stmt).all()
+        finally:
+            session.close()
+
+        ranked: List[Dict[str, Any]] = []
+        for row in member_rows:
+            votes = int(row.votes or 0)
+            avg = float(row.average_rating) if row.average_rating is not None else None
+            if avg is None or votes < min_votes_int:
+                continue
+            denominator = votes + prior
+            score = (votes / denominator) * avg + (prior / denominator) * global_average
+            username = row.username or None
+            ranked.append(
+                {
+                    "user_id": int(row.id),
+                    "name": _sender_name(row.first_name, row.last_name, username),
+                    "username": username,
+                    "mention_handle": f"@{username}" if username else None,
+                    "mention_url": _mention_url(row.id),
+                    "votes": votes,
+                    "average_rating": round(avg, 4),
+                    "score": round(score, 6),
+                    "songs_count": int(row.songs_count or 0),
+                }
+            )
+        ranked.sort(
+            key=lambda item: (
+                -item["score"],
+                -item["votes"],
+                -item["average_rating"],
+                item["user_id"],
+            )
+        )
+        for index, item in enumerate(ranked, start=1):
+            item["rank"] = index
+
+        results = ranked[:result_limit]
+        if top_limit:
+            for item in results:
+                songs = rank_songs_weighted(
+                    sender_id=item["user_id"],
+                    year=year,
+                    start_date=start_date,
+                    end_date=end_date,
+                    limit=top_limit,
+                    prior_votes=prior,
+                )
+                item["top_songs"] = songs.get("results", []) if songs.get("success") else []
+        else:
+            for item in results:
+                item["top_songs"] = []
+
+        return success_result(
+            results=results,
+            count=len(results),
+            matched_count=len(ranked),
+            total_rated_songs=len(rated),
+            global_average_rating=round(global_average, 6),
+            prior_votes=prior,
+            formula="(votes/(votes+prior_votes))*average_rating + (prior_votes/(votes+prior_votes))*global_average_rating",
+            filters={
+                "year": int(year) if year not in (None, "") else None,
+                "start_date": start.isoformat() if start else None,
+                "end_date": end.isoformat() if end else None,
+                "min_votes": min_votes_int,
+            },
+        )
+    except ToolError as exc:
+        return error_result(exc.message, **exc.extra)
+    except Exception:
+        return error_result("Could not rank members by song taste")
+
+
+__all__ = ["rank_members_by_song_taste", "rank_songs_weighted"]
