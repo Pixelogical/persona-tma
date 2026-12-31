@@ -294,6 +294,8 @@ def rank_members_by_song_taste(
     limit: Any = 5,
     top_songs: Any = 3,
     prior_votes: Any = DEFAULT_PRIOR_VOTES,
+    top_rated_songs: Any = 0,
+    minimum_rated_songs: Any = 0,
 ) -> Dict[str, Any]:
     """Rank members by the average ratings of the songs they shared.
 
@@ -328,6 +330,20 @@ def rank_members_by_song_taste(
             raise ToolError("'top_songs' must be between 0 and 10") from exc
         if isinstance(top_songs, bool) or top_limit < 0 or top_limit > 10:
             raise ToolError("'top_songs' must be between 0 and 10")
+        try:
+            scoring_limit = int(top_rated_songs if top_rated_songs is not None else 0)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'top_rated_songs' must be between 0 and 100") from exc
+        if isinstance(top_rated_songs, bool) or scoring_limit < 0 or scoring_limit > 100:
+            raise ToolError("'top_rated_songs' must be between 0 and 100")
+        try:
+            min_rated_int = int(
+                minimum_rated_songs if minimum_rated_songs is not None else 0
+            )
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ToolError("'minimum_rated_songs' must be a non-negative integer") from exc
+        if isinstance(minimum_rated_songs, bool) or min_rated_int < 0:
+            raise ToolError("'minimum_rated_songs' must be a non-negative integer")
 
         session = SessionLocal()
         try:
@@ -362,6 +378,7 @@ def rank_members_by_song_taste(
                     "song_average_sum": 0.0,
                     "songs_count": 0,
                     "rated_songs_count": 0,
+                    "rated_songs": [],
                 },
             )
             # Rule: return the total number of songs shared, but use only
@@ -369,9 +386,20 @@ def rank_members_by_song_taste(
             entry["songs_count"] += 1
             if song["votes"] <= 0 or song["average_rating"] is None:
                 continue
-            entry["votes"] += int(song["votes"])
-            entry["song_average_sum"] += float(song["average_rating"])
+            votes = int(song["votes"])
+            avg = float(song["average_rating"])
+            denominator = votes + prior
+            song_score = (votes / denominator) * avg + (prior / denominator) * global_average
+            entry["votes"] += votes
+            entry["song_average_sum"] += avg
             entry["rated_songs_count"] += 1
+            entry["rated_songs"].append(
+                {
+                    "votes": votes,
+                    "average_rating": avg,
+                    "score": song_score,
+                }
+            )
 
         ranked: List[Dict[str, Any]] = []
         for entry in grouped.values():
@@ -379,10 +407,29 @@ def rank_members_by_song_taste(
             rated_songs_count = int(entry["rated_songs_count"])
             if rated_songs_count <= 0 or votes < min_votes_int:
                 continue
-            # Equal weight per rated song: mean of per-song average ratings.
-            avg = entry["song_average_sum"] / rated_songs_count
-            denominator = votes + prior
-            score = (votes / denominator) * avg + (prior / denominator) * global_average
+            if scoring_limit > 0:
+                if rated_songs_count < max(1, min_rated_int):
+                    continue
+                selected = sorted(
+                    entry["rated_songs"],
+                    key=lambda item: (
+                        -item["score"],
+                        -item["votes"],
+                        -item["average_rating"],
+                    ),
+                )[:scoring_limit]
+                if len(selected) < max(1, min_rated_int):
+                    continue
+                # The requested top-N-songs mode: each song already has its
+                # Bayesian score; the member's final score is their mean.
+                avg = sum(item["average_rating"] for item in selected) / len(selected)
+                score = sum(item["score"] for item in selected) / len(selected)
+            else:
+                # Default mode: mean of all rated songs' average ratings, then
+                # confidence smoothing with the member's total votes.
+                avg = entry["song_average_sum"] / rated_songs_count
+                denominator = votes + prior
+                score = (votes / denominator) * avg + (prior / denominator) * global_average
             username = entry["username"]
             ranked.append(
                 {
@@ -396,6 +443,9 @@ def rank_members_by_song_taste(
                     "score": round(score, 6),
                     "songs_count": int(entry["songs_count"]),
                     "rated_songs_count": rated_songs_count,
+                    "scoring_songs_count": (
+                        min(scoring_limit, rated_songs_count) if scoring_limit else rated_songs_count
+                    ),
                     "_sort_score": score,
                 }
             )
@@ -439,6 +489,8 @@ def rank_members_by_song_taste(
                 "start_date": start.isoformat() if start else None,
                 "end_date": end.isoformat() if end else None,
                 "minimum_votes": min_votes_int,
+                "top_rated_songs": scoring_limit,
+                "minimum_rated_songs": min_rated_int,
             },
         )
     except ToolError as exc:
@@ -447,4 +499,64 @@ def rank_members_by_song_taste(
         return error_result("Could not rank members by song taste")
 
 
-__all__ = ["rank_members_by_song_taste", "rank_songs_weighted"]
+def rank_most_active_members(
+    *,
+    year: Any = None,
+    start_date: Any = None,
+    end_date: Any = None,
+    limit: Any = 10,
+) -> Dict[str, Any]:
+    """Rank members by the total number of songs they shared in a period."""
+    try:
+        start, end = _date_window(year, start_date, end_date)
+        result_limit = validate_limit(limit, default=10)
+        session = SessionLocal()
+        try:
+            songs = _aggregate_songs(session, start=start, end=end)
+        finally:
+            session.close()
+
+        grouped: Dict[int, Dict[str, Any]] = {}
+        for song in songs:
+            user_id = song.get("sender_id")
+            if user_id is None:
+                continue
+            entry = grouped.setdefault(
+                int(user_id),
+                {
+                    "user_id": int(user_id),
+                    "name": song.get("sender_name"),
+                    "username": song.get("sender_username") or None,
+                    "songs_count": 0,
+                },
+            )
+            entry["songs_count"] += 1
+
+        ranked = list(grouped.values())
+        ranked.sort(key=lambda item: (-item["songs_count"], item["user_id"]))
+        for index, item in enumerate(ranked, start=1):
+            username = item["username"]
+            item["rank"] = index
+            item["mention_handle"] = f"@{username}" if username else None
+            item["mention_url"] = _mention_url(item["user_id"])
+        return success_result(
+            results=ranked[:result_limit],
+            count=min(len(ranked), result_limit),
+            matched_count=len(ranked),
+            filters={
+                "year": int(year) if year not in (None, "") else None,
+                "start_date": start.isoformat() if start else None,
+                "end_date": end.isoformat() if end else None,
+            },
+        )
+    except ToolError as exc:
+        return error_result(exc.message, **exc.extra)
+    except Exception:
+        return error_result("Could not rank most active members")
+
+
+__all__ = [
+    "rank_most_active_members",
+    "rank_members_by_song_taste",
+    "rank_songs_weighted",
+]

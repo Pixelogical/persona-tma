@@ -5,7 +5,11 @@ from datetime import datetime
 import pytest
 
 from assistant_tools import ranking
-from assistant_tools.ranking import rank_members_by_song_taste, rank_songs_weighted
+from assistant_tools.ranking import (
+    rank_members_by_song_taste,
+    rank_most_active_members,
+    rank_songs_weighted,
+)
 from assistant_tools.registry import execute_assistant_tool_sync, tool_names
 from bot.group_commands.render import render_markdown
 from models import Song, User, Vote
@@ -122,6 +126,30 @@ def test_member_taste_ranking_returns_mention_and_top_song_links(ranked_db):
     )
     assert excluded["results"] == []
     assert top["top_songs"][0]["link"] == "https://t.me/c/1001/1"
+
+
+def test_member_top_rated_songs_mode_and_most_active_ranking(ranked_db):
+    top_mode = rank_members_by_song_taste(
+        year=2026,
+        top_rated_songs=2,
+        minimum_rated_songs=2,
+        minimum_votes=0,
+        prior_votes=10,
+        top_songs=0,
+    )
+    assert top_mode["success"] is True
+    member = top_mode["results"][0]
+    score_a = (3 / 13) * 5 + (10 / 13) * 3.5
+    score_b = (1 / 11) * 5 + (10 / 11) * 3.5
+    assert member["score"] == pytest.approx((score_a + score_b) / 2, abs=1e-5)
+    assert member["scoring_songs_count"] == 2
+    assert member["rated_songs_count"] == 3
+
+    active = rank_most_active_members(year=2026, limit=3)
+    assert active["success"] is True
+    assert active["results"][0]["songs_count"] == 4
+    assert active["results"][0]["mention_url"] == "tg://user?id=900000"
+    assert "rank_most_active_members" in tool_names()
 
 
 def test_markdown_renderer_supports_hidden_links_and_escapes_html():

@@ -14,7 +14,11 @@ from assistant_tools.history import (
     get_message_context,
     search_chat_history,
 )
-from assistant_tools.ranking import rank_members_by_song_taste, rank_songs_weighted
+from assistant_tools.ranking import (
+    rank_members_by_song_taste,
+    rank_most_active_members,
+    rank_songs_weighted,
+)
 from assistant_tools.reminders import (
     cancel_reminder,
     create_reminder,
@@ -63,7 +67,18 @@ TOOL_DESCRIPTIONS: Dict[str, str] = {
         "and top_songs (with clickable song links). Params: optional year/start_date/end_date, "
         "minimum_votes=10, limit=5, top_songs=3. Unrated songs are excluded from calculations; "
         "songs_count is the total songs shared and rated_songs_count is the count used. Sort is "
-        "score desc then total votes desc. Do not manually aggregate with filter_database."
+        "score desc then total votes desc. For a request to rank members by the mean Bayesian score "
+        "of their TOP 5 songs, pass top_rated_songs=5, minimum_rated_songs=5, minimum_votes=0, "
+        "prior_votes=10, top_songs=3, limit=3. In that mode each song gets its own Bayesian score "
+        "and the member score is the mean of their selected top song scores. Do not manually "
+        "aggregate with filter_database."
+    ),
+    "rank_most_active_members": (
+        "Rank members by the total number of songs they shared (including unvoted songs) in a "
+        "year or period. Use for 'most active members', 'who sent the most songs', 'top senders' "
+        "and similar requests instead of manually aggregating with filter_database. Returns "
+        "user_id, name, username, mention_handle, mention_url and songs_count. Params: optional "
+        "year/start_date/end_date, limit=10."
     ),
     "rank_songs_weighted": (
         "Rank songs with a weighted rating formula that balances average score with vote count. "
@@ -201,6 +216,18 @@ _PARAM_SCHEMAS: Dict[str, Dict[str, Any]] = {
             "limit": {"type": "integer", "default": 5, "description": "Members to return, max 100."},
             "top_songs": {"type": "integer", "default": 3, "description": "Best songs to include per member (0-10)."},
             "prior_votes": {"type": "number", "default": 10, "description": "Smoothing weight; normally 10."},
+            "top_rated_songs": {"type": "integer", "default": 0, "description": "If >0, use mean Bayesian score of the member's top N songs as final score."},
+            "minimum_rated_songs": {"type": "integer", "default": 0, "description": "Minimum rated songs required when top_rated_songs is used."},
+        },
+        "required": [],
+    },
+    "rank_most_active_members": {
+        "type": "object",
+        "properties": {
+            "year": {"type": "integer", "description": "Optional calendar year filter on when songs were shared."},
+            "start_date": {"type": "string", "description": "Optional ISO-8601 start bound."},
+            "end_date": {"type": "string", "description": "Optional ISO-8601 end bound."},
+            "limit": {"type": "integer", "default": 10, "description": "Members to return, max 100."},
         },
         "required": [],
     },
@@ -427,6 +454,8 @@ async def execute_assistant_tool(
             return get_discussion_context(**args)
         if name == "rank_members_by_song_taste":
             return rank_members_by_song_taste(**args)
+        if name == "rank_most_active_members":
+            return rank_most_active_members(**args)
         if name == "rank_songs_weighted":
             return rank_songs_weighted(**args)
         if name == "get_all_pinned_messages":
@@ -469,6 +498,7 @@ _SYNC_DISPATCH = {
     "get_message_context",
     "get_discussion_context",
     "rank_members_by_song_taste",
+    "rank_most_active_members",
     "rank_songs_weighted",
     "get_all_pinned_messages",
     "get_member_context",
