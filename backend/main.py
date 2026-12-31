@@ -56,6 +56,15 @@ async def lifespan(_: FastAPI):
             )
         )
         log.info("Bot polling started")
+        if getattr(settings, "topic_editing_enabled", True):
+            try:
+                from bot.topic_editor import recover_pending_topic_edits
+
+                recovered = await recover_pending_topic_edits(bot=bot_module.bot)
+                if recovered:
+                    log.info("Recovered pending topic edits for %s topic(s)", recovered)
+            except Exception as exc:
+                log.warning("pending topic edit recovery skipped: %s", exc)
         # Best-effort initial synchronization of the currently pinned message
         # through the official getChat method (Bot API has no historical list).
         try:

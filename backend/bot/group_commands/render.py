@@ -19,6 +19,7 @@ def render_help(lang: str) -> str:
             "مثال:\n"
             "• <code>پرسونا؟</code> یا <code>پرسونا، نظرت چیه؟</code>\n"
             "• <code>پرسونا یه موضوع در مورد mbti بده</code> یا <code>موضوعو عوض کن</code>\n"
+            "• ریپلای روی پیام موضوع: <code>سوال دوم رو عوض کن</code>\n"
             "• <code>پرسونا آهنگ‌های داریوش</code>\n"
             "• <code>پرسونا دنبال پیام‌های پیکسل دربارهٔ بنزین بگرد</code>\n"
             "• <code>پرسونا این گفتگو را خلاصه کن</code>\n"
@@ -36,6 +37,7 @@ def render_help(lang: str) -> str:
         "Examples:\n"
         "• <code>Persona?</code> or <code>Persona, what is your opinion?</code>\n"
         "• <code>Persona, give us a topic about psychology</code> or <code>change the topic</code>\n"
+        "• Reply to a topic message: <code>change the second question</code>\n"
         "• <code>persona songs by Dariush</code>\n"
         "• <code>persona find Pixel's messages about fuel</code>\n"
         "• <code>persona summarize this discussion</code>\n"
@@ -63,3 +65,27 @@ def render_topic_generation_error(lang: str) -> str:
     if lang == "fa":
         return "😔 الان نتونستم موضوع جدید بسازم. چند لحظه بعد دوباره امتحان کن."
     return "😔 I couldn’t generate a new topic right now. Please try again in a moment."
+
+
+def render_topic_edit_denied(lang: str) -> str:
+    if lang == "fa":
+        return (
+            "🔒 فقط کسی که این موضوع رو درخواست کرده یا ادمین‌های گروه "
+            "می‌توانند موضوع را ویرایش کنند."
+        )
+    return (
+        "🔒 Only the member who requested this topic or a group admin "
+        "can edit it."
+    )
+
+
+def render_topic_edit_changed(lang: str) -> str:
+    if lang == "fa":
+        return "⚠️ موضوع هم‌زمان تغییر کرد. درخواستت را دوباره بفرست."
+    return "⚠️ The topic changed while this edit was being prepared. Please send it again."
+
+
+def render_topic_edit_error(lang: str) -> str:
+    if lang == "fa":
+        return "😔 نتونستم این ویرایش رو انجام بدم. چند لحظه بعد دوباره امتحان کن."
+    return "😔 I couldn’t apply that edit right now. Please try again in a moment."

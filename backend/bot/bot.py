@@ -48,6 +48,7 @@ async def setup_bot() -> None:
     import asyncio
 
     from bot.group_commands import log_startup_status, router as group_commands_router
+    from bot.group_commands.topic_edit_router import router as topic_edit_router
     from bot.handlers import router
 
     global main_loop
@@ -64,6 +65,9 @@ async def setup_bot() -> None:
     except Exception as exc:  # pragma: no cover
         log.warning("message archive middleware registration failed: %s", exc)
 
+    # Reply-to-topic edits must run before the general assistant so "change the
+    # topic" updates the replied message instead of creating a new topic.
+    dp.include_router(topic_edit_router)
     # Group commands must be matched before the legacy handlers so a triggered
     # reply to a song is treated as a command, not as a rating/hashtag message.
     dp.include_router(group_commands_router)

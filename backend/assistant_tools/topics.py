@@ -145,6 +145,7 @@ def topic_to_dict(
         "generation_error": row.generation_error,
         "publish_error": row.publish_error,
         "pin_error": row.pin_error,
+        "edit_version": int(getattr(row, "edit_version", 0) or 0),
         "rating": round(float(resolved_rating), 2),
         "rating_count": int(resolved_count or 0),
         "updated_at": datetime_to_iso(row.updated_at),
@@ -913,6 +914,7 @@ def update_topic(
         "chat_id", "telegram_message_id", "published_at", "pinned_at",
         "status", "scheduled_date", "generation_attempts", "publish_attempts",
         "pin_attempts", "generation_error", "publish_error", "pin_error",
+        "edit_version",
     }
     unknown = set(fields) - allowed
     if unknown:

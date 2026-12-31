@@ -89,6 +89,12 @@ Required in `backend/.env`:
   `{{ADDITIONAL_INSTRUCTIONS}}`. Group members can also request topics with
   `پرسونا یه موضوع بده` / `موضوعو عوض کن` / `پرسونا یه موضوع در مورد mbti بده`
   or `Persona, give us a topic about psychology`.
+* published topics can be edited in place by replying to the topic message with
+  an explicit instruction such as `change the second question`,
+  `change the topic`, `سوال دوم رو عوض کن` or `موضوع رو عوض کن`. This reuses
+  the group allowlist and LLM settings; by default only the topic requester and
+  group admins may edit (`TOPIC_EDITING_ALLOW_ALL_MEMBERS=true` permits all
+  members, `TOPIC_EDITING_ENABLED=false` disables the feature).
 * `ALLOW_DEV_LOGIN=false` — users are signed in **permanently with their
   Telegram account only** (no login screen, no sign-out, no switching).
   Flip it to `true` temporarily if you must test in a plain browser

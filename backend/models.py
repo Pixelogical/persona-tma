@@ -391,11 +391,17 @@ class Topic(Base):
     generation_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     publish_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     pin_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    edit_version: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
     )
 
     ratings: Mapped[List["TopicRating"]] = relationship(
+        back_populates="topic", cascade="all, delete-orphan"
+    )
+    revisions: Mapped[List["TopicRevision"]] = relationship(
         back_populates="topic", cascade="all, delete-orphan"
     )
 
@@ -408,6 +414,41 @@ class Topic(Base):
     @property
     def rating_count(self) -> int:
         return len(self.ratings)
+
+
+class TopicRevision(Base):
+    """One in-place edit of a published topic, including pending attempts.
+
+    A pending row is written before Telegram is called. Re-issuing the same
+    edit is idempotent (Telegram reports "message is not modified" once it is
+    already applied), so startup recovery can safely finish a row left behind
+    by a crash between the Telegram call and the database commit.
+    """
+
+    __tablename__ = "topic_revisions"
+    __table_args__ = (
+        UniqueConstraint(
+            "topic_id", "edit_version", name="uq_topic_revision_version"
+        ),
+        Index("ix_topic_revisions_topic_status", "topic_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    topic_id: Mapped[int] = mapped_column(ForeignKey("topics.id"), index=True)
+    edit_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    editor_user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    editor_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    instruction: Mapped[str] = mapped_column(Text, nullable=False)
+    old_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    old_content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    new_title: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    new_content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    applied_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+    topic: Mapped["Topic"] = relationship(back_populates="revisions")
 
 
 class TopicRating(Base):

@@ -84,6 +84,12 @@ class Settings(BaseSettings):
     topic_generation_default_count: int = 1
     topic_generation_llm_timeout: float = 60.0
     topic_generation_poll_interval_sec: float = 30.0
+    # In-place editing of published topics by replying to the topic message.
+    # Uses the group-command chat allowlist and LLM configuration. By default
+    # only the topic requester and group admins may edit; set the second flag
+    # to allow any member of an allowlisted group.
+    topic_editing_enabled: bool = True
+    topic_editing_allow_all_members: bool = False
 
     # ---------------- Login nudge ----------------
     # DM sent ONLY to these recipients (resolved from the users table by
