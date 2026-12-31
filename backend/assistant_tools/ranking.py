@@ -131,6 +131,7 @@ def _aggregate_songs(
             "votes": int(row.votes or 0),
             "average_rating": float(row.average_rating) if row.average_rating is not None else None,
             "link": _song_link(row.chat_username, row.chat_id, row.message_id),
+            "sender_id": row.sender_id,
             "sender_name": _sender_name(
                 row.sender_first_name, row.sender_last_name, row.sender_username
             ),
@@ -293,13 +294,16 @@ def rank_members_by_song_taste(
     top_songs: Any = 3,
     prior_votes: Any = DEFAULT_PRIOR_VOTES,
 ) -> Dict[str, Any]:
-    """Rank members by how well the songs they shared were rated.
+    """Rank members by the average ratings of the songs they shared.
 
-    Each member's average rating across votes on songs they shared in the
-    selected period is smoothed with the same Bayesian formula used for songs:
-    score=(votes/(votes+prior))*avg+(prior/(votes+prior))*global_avg.
-    Global average is the mean of average ratings of all rated songs.
-    Returns a Telegram mention URL and each member's best songs with links.
+    Each rated song contributes equally: the member's average_rating is the
+    mean of the individual average_rating values of songs they shared in the
+    period (not a pooled average over all votes). That member average is then
+    smoothed with the same Bayesian formula used for songs:
+    score=(votes/(votes+prior))*avg+(prior/(votes+prior))*global_avg, where
+    votes is the total votes received by their rated songs. Global average is
+    the mean of average ratings of all rated songs. Returns a Telegram mention
+    URL and each member's best songs with links.
     """
     try:
         start, end = _date_window(year, start_date, end_date)
@@ -334,48 +338,55 @@ def rank_members_by_song_taste(
                 return success_result(results=[], count=0, matched_count=0, global_average_rating=None)
             global_average = sum(row["average_rating"] for row in rated) / len(rated)
 
-            stmt = (
-                select(
-                    User.id,
-                    User.first_name,
-                    User.last_name,
-                    User.username,
-                    func.count(Vote.id).label("votes"),
-                    func.avg(Vote.value).label("average_rating"),
-                    func.count(func.distinct(Song.id)).label("songs_count"),
-                )
-                .join(Song, Song.sender_id == User.id)
-                .join(Vote, Vote.song_id == Song.id)
-                .group_by(User.id)
-            )
-            if start is not None:
-                stmt = stmt.where(Song.created_at >= start)
-            if end is not None:
-                stmt = stmt.where(Song.created_at < end)
-            member_rows = session.execute(stmt).all()
+            if start is not None or end is not None:
+                member_songs = _aggregate_songs(session, start=start, end=end)
+            else:
+                member_songs = all_songs
         finally:
             session.close()
 
-        ranked: List[Dict[str, Any]] = []
-        for row in member_rows:
-            votes = int(row.votes or 0)
-            avg = float(row.average_rating) if row.average_rating is not None else None
-            if avg is None or votes < min_votes_int:
+        grouped: Dict[int, Dict[str, Any]] = {}
+        for song in member_songs:
+            user_id = song.get("sender_id")
+            if user_id is None or song["votes"] <= 0 or song["average_rating"] is None:
                 continue
+            entry = grouped.setdefault(
+                int(user_id),
+                {
+                    "user_id": int(user_id),
+                    "name": song.get("sender_name"),
+                    "username": song.get("sender_username") or None,
+                    "votes": 0,
+                    "song_average_sum": 0.0,
+                    "songs_count": 0,
+                },
+            )
+            entry["votes"] += int(song["votes"])
+            entry["song_average_sum"] += float(song["average_rating"])
+            entry["songs_count"] += 1
+
+        ranked: List[Dict[str, Any]] = []
+        for entry in grouped.values():
+            votes = int(entry["votes"])
+            songs_count = int(entry["songs_count"])
+            if songs_count <= 0 or votes < min_votes_int:
+                continue
+            # Equal weight per song: mean of that member's per-song averages.
+            avg = entry["song_average_sum"] / songs_count
             denominator = votes + prior
             score = (votes / denominator) * avg + (prior / denominator) * global_average
-            username = row.username or None
+            username = entry["username"]
             ranked.append(
                 {
-                    "user_id": int(row.id),
-                    "name": _sender_name(row.first_name, row.last_name, username),
+                    "user_id": entry["user_id"],
+                    "name": entry["name"],
                     "username": username,
                     "mention_handle": f"@{username}" if username else None,
-                    "mention_url": _mention_url(row.id),
+                    "mention_url": _mention_url(entry["user_id"]),
                     "votes": votes,
                     "average_rating": round(avg, 4),
                     "score": round(score, 6),
-                    "songs_count": int(row.songs_count or 0),
+                    "songs_count": songs_count,
                 }
             )
         ranked.sort(

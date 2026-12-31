@@ -105,6 +105,12 @@ def test_member_taste_ranking_returns_mention_and_top_song_links(ranked_db):
     assert top["name"] == "S"
     assert top["mention_url"] == "tg://user?id=900000"
     assert top["votes"] == 14
+    assert top["songs_count"] == 3
+    # Equal weight per song: (5 + 5 + 3) / 3, not pooled votes (55/14).
+    assert top["average_rating"] == pytest.approx(13 / 3, abs=1e-4)
+    assert top["score"] == pytest.approx(
+        (14 / 24) * (13 / 3) + (10 / 24) * 3.5, abs=1e-5
+    )
     assert [song["title"] for song in top["top_songs"]] == ["A", "B"]
     assert top["top_songs"][0]["link"] == "https://t.me/c/1001/1"
 
